@@ -96,4 +96,4 @@ Minimal — SDK targets payment-gateway endpoints which are NOT being extracted.
   `submitRegistrationForm` is on the production `sdk.js`)
 - Python: 3.10+ (CI matrix 3.10-3.13)
 - Dependencies: httpx[http2] >= 0.25, < 1.0; anyio >= 3 (its error classes; the SDK is checked on asyncio only)
-- Currencies: RSD | Languages: sr, en, ru
+- Currencies: RSD (default), RUB, EUR, USD | Languages: sr, en, ru
