@@ -349,6 +349,7 @@ class AsyncPolakoClient:
         success_url: str,
         cancel_url: str,
         error_url: str,
+        billing_address: Optional[CustomerAddress] = None,
         idempotency_key: Optional[Union[str, UUID]] = None,
     ) -> SubscriptionCreated:
         """
@@ -375,6 +376,10 @@ class AsyncPolakoClient:
             success_url: Where the customer returns after a successful registration
             cancel_url: Where the customer returns after cancelling
             error_url: URL that receives a POST when the registration fails
+            billing_address: The customer's billing address, kept with the registered card and sent on every charge.
+                Required when the card processor of your company refuses payments without one (street, city, postal
+                code and country); the server then answers 422 with the code ``BILLING_ADDRESS_REQUIRED``. Parts left
+                ``None`` are not sent
             idempotency_key: Optional key that makes the call safe to repeat: a UUID or a string
 
         Returns:
@@ -382,13 +387,15 @@ class AsyncPolakoClient:
 
         Raises:
             ConfigurationError: Client configuration errors, e.g. the client has no ``company_id`` or ``api_key``
-            InvalidArgumentError: Input validation errors, e.g. ``amount`` is not greater than zero
+            InvalidArgumentError: Input validation errors, e.g. ``amount`` is not greater than zero, or
+                ``billing_address`` is not a ``CustomerAddress``
             InvalidHeaderValueError: If ``idempotency_key`` is blank, not a string or a UUID, not printable ASCII, or has
                 whitespace at either end
             UnauthorizedError: If the API key is unknown (HTTP 401)
             ForbiddenError: If the API key belongs to another company (HTTP 403)
             ConflictError: If subscriptions are off for the company or the customer already has this subscription (HTTP 409)
-            RequestValidationError: If the server rejects a field, e.g. a currency that is not allowed (HTTP 422)
+            RequestValidationError: If the server rejects a field, e.g. a currency that is not allowed, or the billing
+                address your card processor requires is missing (HTTP 422, code ``BILLING_ADDRESS_REQUIRED``)
             RateLimitedError: If the rate limit is hit and the wait is too long to retry (HTTP 429)
             ServerError: If the gateway or the card processor fails (HTTP 5xx)
             HttpClientError: If there is a network error or a timeout, or the client cannot be set up
@@ -426,6 +433,7 @@ class AsyncPolakoClient:
             success_url=success_url,
             cancel_url=cancel_url,
             error_url=error_url,
+            billing_address=billing_address,
         )
         request.validate()
         request.amount = Decimal(format(request.amount, "f"))  # plain digits, never an exponent

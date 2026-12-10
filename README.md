@@ -201,6 +201,12 @@ async def subscribe(email: str):
   instead of being rounded; round the amount to cents yourself first.
 - `merchant_subscription_ref` is your own reference to the plan or product (1 to 128 characters). A customer can have
   one live subscription per reference; a second one is a `ConflictError`.
+- `billing_address` (optional) is the customer's billing address, a `CustomerAddress`:
+  `CustomerAddress(address="Bulevar kralja Aleksandra 73", city="Beograd", state=None, zip="11000", country="RS")`. It is
+  kept with the registered card and sent on every charge. Some card processors (Bankart) refuse payments without one: if
+  your company runs on such a processor, pass street, city, postal code and country, or the request is refused with a
+  `RequestValidationError` whose `response_body` carries the code `BILLING_ADDRESS_REQUIRED`. Parts left `None` are not
+  sent.
 - `render_registration_form` returns a complete HTML page: a form that posts the customer to the card processor, or a
   redirect, depending on the processor. Return it as an HTML response. It sends the customer on at once with one small
   script and always shows a "Continue" button as well, for a browser or a page policy that blocks the script. Pass
@@ -308,7 +314,7 @@ it is `False` for them, because anyone who knows your URL could send such a noti
 | `ForbiddenError` | 403 | The API key belongs to another company, or the subscription does |
 | `NotFoundError` | 404 | There is no such subscription |
 | `ConflictError` | 409 | Subscriptions are switched off for your company, the customer already has a live subscription with this reference, or the status does not allow the change (resuming an active subscription, say) |
-| `RequestValidationError` | 422 | A field was rejected, for example a currency that is not allowed |
+| `RequestValidationError` | 422 | A field was rejected, for example a currency that is not allowed, or the billing address your card processor requires is missing (code `BILLING_ADDRESS_REQUIRED`) |
 | `RateLimitedError` | 429 | Too many requests; `retry_after` is the number of seconds to wait |
 | `ServerError` | 5xx | The gateway or the card processor failed |
 
@@ -651,7 +657,7 @@ Async client for Polako Finance API.
 - `async check_order_status(session_id, platform_id, secret_key)` - Check the status of a payment session
 - `async refund_session(session_id, platform_id, secret_key, reason, refund_items=None)` - Full or partial refund
 - `parse_payment_callback(payload, secret_key)` - Parse payment callback (static method)
-- `async create_subscription(*, customer_email, amount, currency, billing_interval, merchant_subscription_ref, success_url, cancel_url, error_url, idempotency_key=None)` - Create a subscription (the client needs `company_id` and `api_key`)
+- `async create_subscription(*, customer_email, amount, currency, billing_interval, merchant_subscription_ref, success_url, cancel_url, error_url, billing_address=None, idempotency_key=None)` - Create a subscription (the client needs `company_id` and `api_key`)
 - `async list_subscriptions(*, status=None, billing_interval=None, search=None, created_from=None, created_to=None, sort_by=None, sort_order=None, limit=10, offset=0)` - One page of the subscriptions of your company
 - `async get_subscription(subscription_id)` - One subscription with its customer, card, charge history and journal
 - `async pause_subscription(subscription_id)`, `async resume_subscription(subscription_id)`, `async cancel_subscription(subscription_id)` - Change a subscription
