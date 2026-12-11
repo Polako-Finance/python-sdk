@@ -265,7 +265,7 @@ is made here first.
 
 ## Decisions
 
-| Name | Decision | State (implemented: the code follows it; agreed: to be built; decided: agreed, nothing to build) |
+| Name | Decision | State (implemented: the code follows it; decided: agreed, nothing to build) |
 |------|----------|-------|
 | result-with-key | `create_subscription` returns a result object carrying the used idempotency key; the caller may pass their own key (recommended) | implemented |
 | client-config | `company_id` and the API key are client constructor parameters; the API key is the same value as `secret_key`; the header keeps the name `company_api_key` (the platform's proxy accepts underscores) | implemented |
@@ -280,7 +280,7 @@ is made here first.
 | management-not-found | A 404 is a `NotFoundError`, a subclass of `HttpRequestError`, so that "no such subscription" is not caught with every other HTTP failure | implemented |
 | management-one-page | `list_subscriptions` returns one page (`limit`, `offset`) as a `SubscriptionPage`; there is no iterator, and one can be added later without changing it | implemented |
 | tolerant-reading | Management results keep an unknown enum value as the raw string and ignore unknown fields, so that a status added by the server does not break a merchant's listing | implemented |
-| billing-address-by-server | `create_subscription` takes an optional `billing_address`, the payment methods' `CustomerAddress`, not a model of its own. The SDK checks only its types: whether the address is required depends on the provider of the company, which the server knows and the SDK does not, so the server answers 422 `BILLING_ADDRESS_REQUIRED`. The same rule in the JavaScript SDK (R12) | agreed |
+| billing-address-by-server | `create_subscription` takes an optional `billing_address`, the payment methods' `CustomerAddress`, not a model of its own. The SDK checks only its types: whether the address is required depends on the provider of the company, which the server knows and the SDK does not, so the server answers 422 `BILLING_ADDRESS_REQUIRED`. The same rule in the JavaScript SDK (R12) | implemented |
 
 ## Subscription management on the server
 
