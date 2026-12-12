@@ -378,7 +378,7 @@ class AsyncPolakoClient:
             error_url: URL that receives a POST when the registration fails
             billing_address: The customer's billing address, kept with the registered card and sent on every charge.
                 Required when the card processor of your company refuses payments without one (street, city, postal
-                code and country); the server then answers 422 with the code ``BILLING_ADDRESS_REQUIRED``. Parts left
+                code and country); the server then answers 422 with the code ``CUSTOMER_FIELDS_REQUIRED``. Parts left
                 ``None`` are not sent
             idempotency_key: Optional key that makes the call safe to repeat: a UUID or a string
 
@@ -395,7 +395,7 @@ class AsyncPolakoClient:
             ForbiddenError: If the API key belongs to another company (HTTP 403)
             ConflictError: If subscriptions are off for the company or the customer already has this subscription (HTTP 409)
             RequestValidationError: If the server rejects a field, e.g. a currency that is not allowed, or the billing
-                address your card processor requires is missing (HTTP 422, code ``BILLING_ADDRESS_REQUIRED``)
+                address your card processor requires is missing (HTTP 422, code ``CUSTOMER_FIELDS_REQUIRED``)
             RateLimitedError: If the rate limit is hit and the wait is too long to retry (HTTP 429)
             ServerError: If the gateway or the card processor fails (HTTP 5xx)
             HttpClientError: If there is a network error or a timeout, or the client cannot be set up

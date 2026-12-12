@@ -86,12 +86,19 @@ async def test_an_address_of_another_type_fails_before_any_request(gateway, subs
 
 @pytest.mark.asyncio
 async def test_the_server_refusal_is_a_request_validation_error_with_its_code(gateway, sleeps, subscription_client):
-    body = {"detail": {"code": "BILLING_ADDRESS_REQUIRED", "message": generate_readable_string(20)}}
+    body = {
+        "detail": {
+            "code": "CUSTOMER_FIELDS_REQUIRED",
+            "message": generate_readable_string(20),
+            "fields": ["address.zip", "address.country"],
+        }
+    }
     gateway.respond(status=422, body=body)
 
     async with subscription_client as client:
         with pytest.raises(RequestValidationError) as exc:
             await client.create_subscription(**make_subscribe_args())
 
-    assert "BILLING_ADDRESS_REQUIRED" in str(exc.value.response_body)
+    assert "CUSTOMER_FIELDS_REQUIRED" in str(exc.value.response_body)
+    assert "address.zip" in str(exc.value.response_body)
     assert len(gateway.requests) == 1

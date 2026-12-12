@@ -205,8 +205,8 @@ async def subscribe(email: str):
   `CustomerAddress(address="Bulevar kralja Aleksandra 73", city="Beograd", state=None, zip="11000", country="RS")`. It is
   kept with the registered card and sent on every charge. Some card processors (Bankart) refuse payments without one: if
   your company runs on such a processor, pass street, city, postal code and country, or the request is refused with a
-  `RequestValidationError` whose `response_body` carries the code `BILLING_ADDRESS_REQUIRED`. Parts left `None` are not
-  sent.
+  `RequestValidationError` whose `response_body` carries the code `CUSTOMER_FIELDS_REQUIRED` and, in `fields`, the names
+  of the missing parts (`address.zip`, ...). Parts left `None` are not sent.
 - `render_registration_form` returns a complete HTML page: a form that posts the customer to the card processor, or a
   redirect, depending on the processor. Return it as an HTML response. It sends the customer on at once with one small
   script and always shows a "Continue" button as well, for a browser or a page policy that blocks the script. Pass
@@ -314,7 +314,7 @@ it is `False` for them, because anyone who knows your URL could send such a noti
 | `ForbiddenError` | 403 | The API key belongs to another company, or the subscription does |
 | `NotFoundError` | 404 | There is no such subscription |
 | `ConflictError` | 409 | Subscriptions are switched off for your company, the customer already has a live subscription with this reference, or the status does not allow the change (resuming an active subscription, say) |
-| `RequestValidationError` | 422 | A field was rejected, for example a currency that is not allowed, or the billing address your card processor requires is missing (code `BILLING_ADDRESS_REQUIRED`) |
+| `RequestValidationError` | 422 | A field was rejected, for example a currency that is not allowed, or the billing address your card processor requires is missing (code `CUSTOMER_FIELDS_REQUIRED`) |
 | `RateLimitedError` | 429 | Too many requests; `retry_after` is the number of seconds to wait |
 | `ServerError` | 5xx | The gateway or the card processor failed |
 

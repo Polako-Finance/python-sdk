@@ -32,8 +32,10 @@ Out: retries of management methods and of payment methods, unification of the tw
   (street), `city`, `zip`, `country` (two-letter code, e.g. `RS`), and an optional `state`. It is required when the
   provider the company's subscriptions run on refuses card registrations and charges without a billing address (Bankart):
   then a request without all of street, city, postal code and country (a blank part counts as missing) is answered 422
-  `{"detail": {"code": "BILLING_ADDRESS_REQUIRED", "message": "..."}}`, before anything is created or sent to the
-  provider. The address is kept with the card the buyer registers and sent on every charge of the subscription. For
+  `{"detail": {"code": "CUSTOMER_FIELDS_REQUIRED", "message": "...", "fields": ["address.zip", ...]}}` — `fields`
+  names the missing parts (`address.address`, `address.city`, `address.zip`, `address.country`) — before anything is
+  created or sent to the provider. The same code and shape serve any other detail of the buyer a provider may require
+  (the server's provider schema lists them; `phone`, say, which a subscribe call cannot carry). The address is kept with the card the buyer registers and sent on every charge of the subscription. For
   other providers it is optional.
 - Response: `subscriptionId` and `registrationForm`, a union discriminated by `type`: `form_post` (`action`, `version`,
   `merchantId`, `terminalId`, `totalAmount`, `currency`, `locale`, `purchaseTime`, `orderId`, `signature`), `hpp_form_post`
@@ -42,7 +44,7 @@ Out: retries of management methods and of payment methods, unification of the tw
 - Errors: 401 (missing or unknown key), 403 (key belongs to another company), 409 (subscriptions disabled for the company,
   or the customer already has a live subscription for the same `merchantSubscriptionRef`), 422 (invalid fields or key,
   a currency outside the platform-wide allow-list, and a billing address the provider requires but the request lacks:
-  `BILLING_ADDRESS_REQUIRED`), 502 (the provider rejected the card registration request).
+  `CUSTOMER_FIELDS_REQUIRED`), 502 (the provider rejected the card registration request).
 - Lifecycle webhooks go to `credentials["callback_url"]` of the platform (set in the platform settings in the dashboard; optional for generic platforms, required for one platform type):
   signed with HMAC-SHA256 over the raw compact JSON body with sorted keys, hex digest in `X-Signature`, key = the platform
   API key. Three attempts (1 s, 2 s back-off) on 5xx or network errors, 4xx is final.
@@ -99,7 +101,7 @@ is made here first.
   `InvalidArgumentError`. It is sent as `billingAddress` with the parts that are not `None`, and not sent at all when
   `None`. Whether it is required, and whether a part is missing, is the server's to say: the SDK does not know which
   provider the company's subscriptions run on. The server's refusal is a `RequestValidationError` whose `response_body`
-  carries the code `BILLING_ADDRESS_REQUIRED`.
+  carries the code `CUSTOMER_FIELDS_REQUIRED` and, in `fields`, the names of the missing parts.
 - The `reason` of `refund_session` is 3 to 255 characters (`REFUND_REASON_MIN_LENGTH` and `REFUND_REASON_MAX_LENGTH`, exported by
   `polako.sdk`).
 - `idempotency_key` is a `UUID` (sent as its text) or a string. A blank one, one of another type, one that is not printable
@@ -280,7 +282,7 @@ is made here first.
 | management-not-found | A 404 is a `NotFoundError`, a subclass of `HttpRequestError`, so that "no such subscription" is not caught with every other HTTP failure | implemented |
 | management-one-page | `list_subscriptions` returns one page (`limit`, `offset`) as a `SubscriptionPage`; there is no iterator, and one can be added later without changing it | implemented |
 | tolerant-reading | Management results keep an unknown enum value as the raw string and ignore unknown fields, so that a status added by the server does not break a merchant's listing | implemented |
-| billing-address-by-server | `create_subscription` takes an optional `billing_address`, the payment methods' `CustomerAddress`, not a model of its own. The SDK checks only its types: whether the address is required depends on the provider of the company, which the server knows and the SDK does not, so the server answers 422 `BILLING_ADDRESS_REQUIRED`. The same rule in the JavaScript SDK (R12) | implemented |
+| billing-address-by-server | `create_subscription` takes an optional `billing_address`, the payment methods' `CustomerAddress`, not a model of its own. The SDK checks only its types: whether the address is required depends on the provider of the company, which the server knows and the SDK does not, so the server answers 422 `CUSTOMER_FIELDS_REQUIRED`. The same rule in the JavaScript SDK (R12) | implemented |
 
 ## Subscription management on the server
 
@@ -318,4 +320,4 @@ charge in the history is what `refund_session` needs.
 | 2026-10-09 | Management methods and their models; `NotFoundError`; one reader for times (always timezone-aware); retries limited to the statuses and failures above; read timeouts retried |
 | 2026-10-21 | v0.43 (SDK 0.2.1): typed argument errors (`InvalidArgumentError`, `InvalidHeaderValueError`); checks of the API key and of headers; messages of network failures; classification of TLS failures in retries; client set-up, closing and `async with` rules; limits of the refund reason; the text regrouped by topic |
 | 2026-10-28 | v0.44 (SDK 0.3.0): a registration form turns back into what the gateway sent (`to_dict()` / `to_json()` with `type` and camelCase names), to hand to a page that uses the JavaScript SDK; `FormPost.to_dict()` gave snake_case names without `type`. After the review of the PR: `type` is a field (kept by every serializer, checked against the kind, a dict without one read as the own kind if its fields are the model's), the forms are read strictly (an empty `fields` kept, as the gateway allows it), `to_dict()` returns copies at any depth and tuples of models as lists, the acceptance example has the JavaScript SDK's endpoint (form and subscription id) |
-| 2026-12-10 | v0.45: the buyer's billing address on create (`billingAddress` on the wire, `billing_address: CustomerAddress` in the SDK), required by the server when the company's provider refuses card registrations and charges without one (Bankart), refused then with 422 `BILLING_ADDRESS_REQUIRED`; kept with the saved card and sent on every charge. The SDK checks its types only (billing-address-by-server) |
+| 2026-12-10 | v0.45: the buyer's billing address on create (`billingAddress` on the wire, `billing_address: CustomerAddress` in the SDK), required by the server when the company's provider refuses card registrations and charges without one (Bankart), refused then with 422 `CUSTOMER_FIELDS_REQUIRED`; kept with the saved card and sent on every charge. The SDK checks its types only (billing-address-by-server) |
