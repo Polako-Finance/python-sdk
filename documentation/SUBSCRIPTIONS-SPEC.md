@@ -1,6 +1,6 @@
 # python-sdk — Subscriptions: client-facing specification
 
-**Status: DRAFT v0.44** — agreed in principle on 2026-10-08. Implemented: creating a subscription (create, render the 3DS
+**Status: DRAFT v0.45** — agreed in principle on 2026-10-08. Implemented: creating a subscription (create, render the 3DS
 form, receive webhooks) and managing it (read, list, pause, resume, cancel) with the platform API key.
 
 ## How to use this document
@@ -28,13 +28,23 @@ Out: retries of management methods and of payment methods, unification of the tw
 - Body (the server accepts camelCase and snake_case, responses are camelCase only): `customerEmail`, `amount` (> 0),
   `currency`, `billingInterval` (`daily` `weekly` `monthly` `quarterly` `yearly`), `merchantSubscriptionRef` (1-128 chars),
   `successUrl`, `cancelUrl`, `errorUrl` (http or https).
+- `billingAddress` (optional): the buyer's billing address, in the shape of the customer address of a payment: `address`
+  (street), `city`, `zip`, `country` (two-letter code, e.g. `RS`), and an optional `state`. It is required when the
+  provider the company's subscriptions run on refuses card registrations and charges without a billing address (Bankart):
+  then a request without all of street, city, postal code and country (a blank part counts as missing) is answered 422
+  `{"detail": {"code": "CUSTOMER_FIELDS_REQUIRED", "message": "...", "fields": ["address.zip", ...]}}` — `fields`
+  names the missing parts (`address.address`, `address.city`, `address.zip`, `address.country`) — before anything is
+  created or sent to the provider. The same code and shape serve any other detail of the buyer a provider may require
+  (the server's provider schema lists them; `phone`, say, which a subscribe call cannot carry). The address is kept with the card the buyer registers and sent on every charge of the subscription. For
+  other providers it is optional.
 - Response: `subscriptionId` and `registrationForm`, a union discriminated by `type`: `form_post` (`action`, `version`,
   `merchantId`, `terminalId`, `totalAmount`, `currency`, `locale`, `purchaseTime`, `orderId`, `signature`), `hpp_form_post`
   (`action`, `fields`: dict of strings), `iframe` (`action`). Despite its name, `iframe` carries only a redirect address:
   it is a redirect target, not an embeddable page.
 - Errors: 401 (missing or unknown key), 403 (key belongs to another company), 409 (subscriptions disabled for the company,
-  or the customer already has a live subscription for the same `merchantSubscriptionRef`), 422 (invalid fields or key, and
-  a currency outside the platform-wide allow-list), 502 (the provider rejected the card registration request).
+  or the customer already has a live subscription for the same `merchantSubscriptionRef`), 422 (invalid fields or key,
+  a currency outside the platform-wide allow-list, and a billing address the provider requires but the request lacks:
+  `CUSTOMER_FIELDS_REQUIRED`), 502 (the provider rejected the card registration request).
 - Lifecycle webhooks go to `credentials["callback_url"]` of the platform (set in the platform settings in the dashboard; optional for generic platforms, required for one platform type):
   signed with HMAC-SHA256 over the raw compact JSON body with sorted keys, hex digest in `X-Signature`, key = the platform
   API key. Three attempts (1 s, 2 s back-off) on 5xx or network errors, 4xx is final.
@@ -59,7 +69,7 @@ is made here first.
 | Item | Signature |
 |------|-----------|
 | Client | `PolakoClient(timeout=30.0, test_env=False, company_id: UUID \| None = None, api_key: str \| None = None)`; payment methods unchanged |
-| Create | `await create_subscription(*, customer_email, amount: Decimal, currency: str, billing_interval: BillingInterval, merchant_subscription_ref, success_url, cancel_url, error_url, idempotency_key: str \| UUID \| None = None) -> SubscriptionCreated` |
+| Create | `await create_subscription(*, customer_email, amount: Decimal, currency: str, billing_interval: BillingInterval, merchant_subscription_ref, success_url, cancel_url, error_url, billing_address: CustomerAddress \| None = None, idempotency_key: str \| UUID \| None = None) -> SubscriptionCreated`; `CustomerAddress` is the address model the payment methods already export |
 | Result | `SubscriptionCreated`: `subscription_id`, `registration_form`, `idempotency_key` (the one used, also when generated) |
 | Form | `registration_form` is `FormPost`, `HppFormPost` or `RedirectForm` (wire `type` is `iframe`); `render_registration_form(form, *, auto_submit=True) -> str` returns a complete HTML page for the merchant to return as an HTML response; `form.to_dict()` / `form.to_json()` give the form back as the gateway sent it (`type` first, camelCase names), for a page that sends the customer on with the JavaScript SDK (`submitRegistrationForm`); `type` is a keyword-only field of each form with its own kind as the default, so `dataclasses.asdict` keeps it (with the Python names: only `to_dict()` / `to_json()` give the wire names) and `Form(**form.to_dict(by_alias=False))` makes the same form; a form made or read with another kind's `type` raises `ValueError`, a dict without a `type` is read as the model's own kind if it holds only that model's fields; `to_dict()` returns copies at any depth, a tuple of models as a list of their dicts |
 | Events | `parse_subscription_webhook(body: bytes \| str, signature: str \| None, api_key: str)` returns `ChargeSucceeded` (`amount`, `currency`, `charged_at`), `ChargeFailed` (`error_class`), `DroppedExternally`, `SubscriptionCancelled` or `UnknownSubscriptionEvent` (`event`, `data`); all carry `subscription_id` (a `UUID`) and `merchant_subscription_ref` (may be `None`), are immutable, and are covered by the `SubscriptionWebhookEvent` type alias |
@@ -87,6 +97,11 @@ is made here first.
   cents, so a third decimal is refused with a message to round to cents first); `currency` is not empty; `billing_interval` is a `BillingInterval` or its string value;
   `merchant_subscription_ref` is 1 to 128 characters; the three URLs are http or https with a host. The rest is left to the
   server. `amount` is sent as a plain decimal string (`990.00`, `1000` for `Decimal("1E+3")`), never with an exponent.
+- `billing_address` is a `CustomerAddress` or `None`, and each of its parts is text or `None`; otherwise
+  `InvalidArgumentError`. It is sent as `billingAddress` with the parts that are not `None`, and not sent at all when
+  `None`. Whether it is required, and whether a part is missing, is the server's to say: the SDK does not know which
+  provider the company's subscriptions run on. The server's refusal is a `RequestValidationError` whose `response_body`
+  carries the code `CUSTOMER_FIELDS_REQUIRED` and, in `fields`, the names of the missing parts.
 - The `reason` of `refund_session` is 3 to 255 characters (`REFUND_REASON_MIN_LENGTH` and `REFUND_REASON_MAX_LENGTH`, exported by
   `polako.sdk`).
 - `idempotency_key` is a `UUID` (sent as its text) or a string. A blank one, one of another type, one that is not printable
@@ -267,6 +282,7 @@ is made here first.
 | management-not-found | A 404 is a `NotFoundError`, a subclass of `HttpRequestError`, so that "no such subscription" is not caught with every other HTTP failure | implemented |
 | management-one-page | `list_subscriptions` returns one page (`limit`, `offset`) as a `SubscriptionPage`; there is no iterator, and one can be added later without changing it | implemented |
 | tolerant-reading | Management results keep an unknown enum value as the raw string and ignore unknown fields, so that a status added by the server does not break a merchant's listing | implemented |
+| billing-address-by-server | `create_subscription` takes an optional `billing_address`, the payment methods' `CustomerAddress`, not a model of its own. The SDK checks only its types: whether the address is required depends on the provider of the company, which the server knows and the SDK does not, so the server answers 422 `CUSTOMER_FIELDS_REQUIRED`. The same rule in the JavaScript SDK (R12) | implemented |
 
 ## Subscription management on the server
 
@@ -304,3 +320,4 @@ charge in the history is what `refund_session` needs.
 | 2026-10-09 | Management methods and their models; `NotFoundError`; one reader for times (always timezone-aware); retries limited to the statuses and failures above; read timeouts retried |
 | 2026-10-21 | v0.43 (SDK 0.2.1): typed argument errors (`InvalidArgumentError`, `InvalidHeaderValueError`); checks of the API key and of headers; messages of network failures; classification of TLS failures in retries; client set-up, closing and `async with` rules; limits of the refund reason; the text regrouped by topic |
 | 2026-10-28 | v0.44 (SDK 0.3.0): a registration form turns back into what the gateway sent (`to_dict()` / `to_json()` with `type` and camelCase names), to hand to a page that uses the JavaScript SDK; `FormPost.to_dict()` gave snake_case names without `type`. After the review of the PR: `type` is a field (kept by every serializer, checked against the kind, a dict without one read as the own kind if its fields are the model's), the forms are read strictly (an empty `fields` kept, as the gateway allows it), `to_dict()` returns copies at any depth and tuples of models as lists, the acceptance example has the JavaScript SDK's endpoint (form and subscription id) |
+| 2026-12-10 | v0.45: the buyer's billing address on create (`billingAddress` on the wire, `billing_address: CustomerAddress` in the SDK), required by the server when the company's provider refuses card registrations and charges without one (Bankart), refused then with 422 `CUSTOMER_FIELDS_REQUIRED`; kept with the saved card and sent on every charge. The SDK checks its types only (billing-address-by-server) |

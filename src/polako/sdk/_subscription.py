@@ -3,13 +3,14 @@
 from dataclasses import dataclass, field
 from dataclasses import fields as dataclass_fields
 from decimal import Decimal
-from typing import Any, ClassVar, Dict, Type, TypeVar, Union
+from typing import Any, ClassVar, Dict, Optional, Type, TypeVar, Union
 from urllib.parse import urlparse
 from uuid import UUID
 
 from polako.sdk._constants import BillingInterval
 from polako.sdk._decoding import StrictModel, read_text, read_text_mapping, read_uuid, refuse_missing, wire_field
 from polako.sdk._exceptions import InvalidArgumentError
+from polako.sdk._order import CustomerAddress
 from polako.sdk._serializable import Serializable
 
 MERCHANT_REF_MAX_LENGTH = 128
@@ -161,6 +162,24 @@ class SubscribeRequest(Serializable):
     success_url: str = field(metadata={"alias": "successUrl"})
     cancel_url: str = field(metadata={"alias": "cancelUrl"})
     error_url: str = field(metadata={"alias": "errorUrl"})
+    billing_address: Optional[CustomerAddress] = field(default=None, metadata={"alias": "billingAddress"})
+
+    def to_dict(self, by_alias: Optional[bool] = None) -> Dict[str, Any]:
+        """
+        Convert the request to a dictionary: the billing address without its ``None`` parts, and none at all when absent.
+
+        Args:
+            by_alias: See :meth:`Serializable.to_dict`.
+
+        Returns:
+            Dictionary representation of the request
+        """
+        result = super().to_dict(by_alias)
+        key = "billingAddress" if (self.serialize_by_alias if by_alias is None else by_alias) else "billing_address"
+        address = result.pop(key)
+        if address is not None:
+            result[key] = {name: value for name, value in address.items() if value is not None}
+        return result
 
     def validate(self) -> None:
         """
@@ -194,6 +213,19 @@ class SubscribeRequest(Serializable):
         _check_http_url("success_url", self.success_url)
         _check_http_url("cancel_url", self.cancel_url)
         _check_http_url("error_url", self.error_url)
+
+        # Types only: whether the address is required, and whether a part is missing, is the server's to say
+        # (billing-address-by-server): it depends on the provider of the company, which the SDK does not know.
+        address = self.billing_address
+        if address is not None:
+            if not isinstance(address, CustomerAddress):
+                raise InvalidArgumentError(f"'billing_address' must be a CustomerAddress or None, got {type(address).__name__}")
+            for part in dataclass_fields(address):
+                value = getattr(address, part.name)
+                if value is not None and not isinstance(value, str):
+                    raise InvalidArgumentError(
+                        f"'billing_address.{part.name}' must be text or None, got {type(value).__name__}"
+                    )
 
 
 @dataclass(frozen=True)
