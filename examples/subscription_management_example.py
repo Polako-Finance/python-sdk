@@ -118,7 +118,7 @@ async def subscription(subscription_id: UUID):
                 "date": charge.charge_date.isoformat(),
                 "status": charge.status,
                 "amount": str(charge.amount),
-                # what you pass to refund_session to return this charge
+                # name it when you ask Polako Finance to return this charge: refund_session refuses it
                 "payment_session_id": str(charge.payment_session_id),
             }
             for charge in details.charge_history

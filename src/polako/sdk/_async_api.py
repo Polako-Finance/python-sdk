@@ -688,15 +688,19 @@ class AsyncPolakoClient:
 
         Args:
             payload: JSON string containing the payment callback data
-            secret_key: Optional secret key for signature verification
+            secret_key: Secret key for signature verification; without it (None) the signature is not checked
 
         Returns:
             PaymentCallback object with parsed data
 
         Raises:
+            ConfigurationError: If `secret_key` is an empty string
             AssertionError: If signature verification fails, also when the callback has no signature
         """
         import json
+
+        if secret_key == "":  # e.g. a missing setting: it must not turn the check off
+            raise ConfigurationError("'secret_key' is empty; leave it out only to skip the signature check")
 
         raw = json.loads(payload)
         if secret_key and not isinstance(raw.get("signature"), str):

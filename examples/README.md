@@ -91,7 +91,7 @@ This server can cancel your customers' subscriptions, so keep it behind your own
 
 **Key features:**
 - Listing with a filter, a search and paging
-- Reading one subscription, with the `payment_session_id` of every charge (what `refund_session` needs)
+- Reading one subscription, with the `payment_session_id` of every charge (what to name when you ask Polako Finance to return one)
 - Pausing, resuming and cancelling, and what each refusal means
 - Not repeating a change after a network failure: read the subscription first
 ## Configuration

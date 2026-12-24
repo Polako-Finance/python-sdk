@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from polako.sdk import PolakoClient
+from polako.sdk import ConfigurationError, PolakoClient
 from tests.factories import make_legacy_callback_body, make_refund_callback_body, make_signed_callback_body
 from tests.generators import generate_api_key, generate_naive_datetime, generate_readable_string, generate_recent_datetime
 
@@ -109,6 +109,12 @@ def test_a_callback_without_a_signature_is_rejected(make_body, secret_key):
 
     with pytest.raises(AssertionError):
         PolakoClient.parse_payment_callback(json.dumps(body), secret_key)
+
+
+@pytest.mark.parametrize("make_body", FORMATS)
+def test_an_empty_secret_is_an_error_and_not_a_way_to_skip_the_check(make_body, secret_key):
+    with pytest.raises(ConfigurationError):
+        PolakoClient.parse_payment_callback(json.dumps(make_body(secret_key)), "")
 
 
 @pytest.mark.parametrize("make_body", FORMATS)

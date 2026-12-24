@@ -105,7 +105,8 @@ if __name__ == "__main__":
 Handle payment callbacks from the gateway:
 
 Always pass `secret_key` in production: if it is omitted, the signature is **not** verified. A callback with a wrong
-signature, or without one, raises `AssertionError`.
+signature, or without one, raises `AssertionError`. An empty `secret_key` (a setting that is missing on the server) raises
+`ConfigurationError`.
 
 ```python
 from polako.sdk import PolakoClient
