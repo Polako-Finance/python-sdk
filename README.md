@@ -105,7 +105,7 @@ if __name__ == "__main__":
 Handle payment callbacks from the gateway:
 
 Always pass `secret_key` in production: if it is omitted, the signature is **not** verified. A callback with a wrong
-signature raises `AssertionError`.
+signature, or without one, raises `AssertionError`.
 
 ```python
 from polako.sdk import PolakoClient
@@ -181,6 +181,8 @@ async def refund_one_unit(session_id: UUID):
   confirms that no money went back: in rare cases it has gone back and the refund was not recorded.
 - **`pending`** means that the payment provider took the refund but has not confirmed it. The order keeps its status, and
   its `refundable` is `None` until the refund is settled; a new refund is refused with a `ConflictError` meanwhile.
+- **A payment of a subscription** (its card registration or a charge) cannot be refunded with `refund_session`: it raises
+  `ForbiddenError`. Only Polako Finance can return such a payment.
 - `check_order_status` also gives the tax rate of every item (`tax_schema`, `tax`) and the type of the fiscal receipt
   (`fiscal_type`), so you can compare them with what you sent.
 
@@ -426,7 +428,7 @@ async def show_active_subscriptions():
 
 - `get_subscription` returns a `SubscriptionDetails`: the customer, the card (only its masked number, brand and expiry,
   never the card data itself), `next_charge_at` and `last_charged_at`, `charge_history` (newest first, each charge with its
-  `status`, `amount` and the `payment_session_id` you pass to `refund_session` to return it) and `events` (the journal,
+  `status`, `amount` and the `payment_session_id` of its payment) and `events` (the journal,
   oldest first). The ID is a `UUID` or a string holding one.
 - Reading works even when subscriptions are switched off for your company.
 - A time is a timezone-aware `datetime`, an amount a `Decimal`. A status the SDK does not know yet is returned as its text
@@ -463,8 +465,9 @@ Three calls change a subscription. Each returns nothing when it worked:
 | `resume_subscription(subscription_id)` | `paused` | `active` again; a charge that came due during the pause is attempted soon after |
 | `cancel_subscription(subscription_id)` | `active`, `paused` or `past_due` | `cancelled` for good, and your webhook receives `SubscriptionCancelled`; the card is released unless another live subscription uses it |
 
-Cancelling does not return money that was already charged: refund a charge with `refund_session`, using the
-`payment_session_id` from the charge history.
+Cancelling does not return money that was already charged. `refund_session` does not return it either: for a payment of a
+subscription (its card registration or a charge) it raises `ForbiddenError`. To return such a payment, ask Polako Finance,
+naming the `payment_session_id` from the charge history.
 
 ```python
 from polako.sdk import ConflictError, HttpClientError, HttpRequestError, NotFoundError, PolakoClient

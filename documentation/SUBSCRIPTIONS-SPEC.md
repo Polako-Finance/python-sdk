@@ -298,8 +298,9 @@ change, 422 for a malformed identifier. Reading is allowed even when subscriptio
 authority over its company's subscriptions.
 
 The detail carries the charge history and the event journal, so there is no separate route for the payments of a
-subscription. Cancelling does not refund; a refund goes through the payment refund, and the `payment_session_id` of a
-charge in the history is what `refund_session` needs.
+subscription. Cancelling does not refund, and the signed refund (`refund_session`) answers 403 for a payment of a
+subscription, its card registration or a charge: only Polako Finance returns those. The `payment_session_id` of a charge
+in the history names the payment to return.
 
 ## Open questions
 
@@ -321,3 +322,4 @@ charge in the history is what `refund_session` needs.
 | 2026-10-21 | v0.43 (SDK 0.2.1): typed argument errors (`InvalidArgumentError`, `InvalidHeaderValueError`); checks of the API key and of headers; messages of network failures; classification of TLS failures in retries; client set-up, closing and `async with` rules; limits of the refund reason; the text regrouped by topic |
 | 2026-10-28 | v0.44 (SDK 0.3.0): a registration form turns back into what the gateway sent (`to_dict()` / `to_json()` with `type` and camelCase names), to hand to a page that uses the JavaScript SDK; `FormPost.to_dict()` gave snake_case names without `type`. After the review of the PR: `type` is a field (kept by every serializer, checked against the kind, a dict without one read as the own kind if its fields are the model's), the forms are read strictly (an empty `fields` kept, as the gateway allows it), `to_dict()` returns copies at any depth and tuples of models as lists, the acceptance example has the JavaScript SDK's endpoint (form and subscription id) |
 | 2026-12-10 | v0.45: the buyer's billing address on create (`billingAddress` on the wire, `billing_address: CustomerAddress` in the SDK), required by the server when the company's provider refuses card registrations and charges without one (Bankart), refused then with 422 `CUSTOMER_FIELDS_REQUIRED`; kept with the saved card and sent on every charge. The SDK checks its types only (billing-address-by-server) |
+| 2026-12-24 | v0.46: a payment of a subscription cannot be refunded with `refund_session` (403, `ForbiddenError`); the text said it could |

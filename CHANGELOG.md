@@ -30,6 +30,8 @@ pinned as `^0.2` must not pick it up on its own.
 
 ### Fixed
 - `create_order` sends the tax rate of an item (`OrderItem.tax`) under the name the gateway reads, `tax_schema`. Before, it was sent as `tax`, which the gateway ignored, and the item was recorded with `No_VAT` whatever rate was given. **Check the rates you pass:** from this version they are recorded with the order and used on its fiscal receipt. `OrderItem` and its `to_dict()` do not change.
+- `parse_payment_callback` with a `secret_key` raises `AssertionError`, as documented, for a callback whose `signature` is missing, is not text or is not ASCII. Before, it raised `TypeError`; such a callback was never accepted.
+- The documentation said that a charge of a subscription can be refunded with `refund_session`. It cannot: the gateway answers 403 (`ForbiddenError`), and only Polako Finance can return such a payment.
 
 ## [0.2.2] - 2026-10-27
 

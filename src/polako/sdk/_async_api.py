@@ -279,6 +279,8 @@ class AsyncPolakoClient:
             InvalidArgumentError: If reason is not a string or is too short/long, or refund_items is empty
             InvalidHeaderValueError: If ``idempotency_key`` is blank, not a string or a UUID, not printable ASCII, or has
                 whitespace at either end
+            ForbiddenError: If it is a payment of a subscription (its card registration or a charge), which only Polako
+                Finance can return, or a session of another company (HTTP 403)
             HttpRequestError: If the API request fails
             HttpClientError: If there is a network error or a timeout, or the client cannot be set up
         """
@@ -652,7 +654,7 @@ class AsyncPolakoClient:
         Cancel a subscription for good: no further charges, and it cannot be resumed.
 
         The client must be created with ``company_id`` and ``api_key``. Cancelling does not refund anything already
-        charged; use ``refund_session`` with the ``payment_session_id`` of a charge in the history for that. The card
+        charged, and ``refund_session`` refuses a payment of a subscription: ask Polako Finance to return it. The card
         is released when no other live subscription uses it. The call is not retried (see ``pause_subscription``).
 
         Args:
@@ -692,11 +694,13 @@ class AsyncPolakoClient:
             PaymentCallback object with parsed data
 
         Raises:
-            AssertionError: If signature verification fails
+            AssertionError: If signature verification fails, also when the callback has no signature
         """
         import json
 
         raw = json.loads(payload)
+        if secret_key and not isinstance(raw.get("signature"), str):
+            raise AssertionError("The callback has no signature.")
 
         if "schema" in raw:
             data = SignedPaymentCallbackRaw.from_dict(raw)
@@ -736,5 +740,7 @@ class AsyncPolakoClient:
         """
         import hmac
 
-        if not hmac.compare_digest(AsyncPolakoClient._create_signature(source_str, secret_key), expected_sig):
+        # As bytes: compare_digest raises TypeError on a str that is not ASCII, and this one is whatever was sent.
+        actual_sig = AsyncPolakoClient._create_signature(source_str, secret_key)
+        if not hmac.compare_digest(actual_sig.encode(), expected_sig.encode("utf-8", errors="replace")):
             raise AssertionError("The signature doesn't match.")

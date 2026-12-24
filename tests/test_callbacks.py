@@ -94,6 +94,24 @@ def test_signature_of_another_key_rejected(make_body, secret_key):
 
 
 @pytest.mark.parametrize("make_body", FORMATS)
+@pytest.mark.parametrize("signature", [None, 1, "", "\u00f8" * 64, "\ud800"])
+def test_a_signature_that_cannot_be_one_is_rejected(make_body, signature, secret_key):
+    body = make_body(secret_key, signature=signature)
+
+    with pytest.raises(AssertionError):
+        PolakoClient.parse_payment_callback(json.dumps(body), secret_key)
+
+
+@pytest.mark.parametrize("make_body", FORMATS)
+def test_a_callback_without_a_signature_is_rejected(make_body, secret_key):
+    body = make_body(secret_key)
+    del body["signature"]
+
+    with pytest.raises(AssertionError):
+        PolakoClient.parse_payment_callback(json.dumps(body), secret_key)
+
+
+@pytest.mark.parametrize("make_body", FORMATS)
 def test_signature_not_checked_without_secret(make_body, secret_key):
     body = make_body(secret_key, signature="bogus")
 
