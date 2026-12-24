@@ -16,6 +16,7 @@ pinned as `^0.2` must not pick it up on its own.
 - `create_order`, `check_order_status` and `refund_session` sign the whole request (method, path, time, idempotency key and body) in the headers `X-Polako-Timestamp` and `X-Polako-Signature`. Nothing changes in your code; the signature in the body is still sent. Keep the clock of your server right: a signature is valid for 10 minutes.
 - `refund_session` takes an optional, keyword-only `idempotency_key` (a string or a `UUID`) and sends every refund with an `Idempotency-Key`, generated when you do not pass one. The same request with the same key returns the refund already recorded. A refund is still sent once and never repeated by the SDK: see "Order Status and Refunds" in the README for what to do when it was not answered.
 - `RefundResponse.refund_status`: `completed`, or `pending` when the payment provider took the refund but has not confirmed it yet. `OrderStatusItem.tax_schema` and `tax`, and `OrderStatusResponse.fiscal_type`. All are `None` when the gateway does not send them.
+- `OrderItem.tax` also takes `VAT_Exempt` (the company is registered for VAT, the item is exempt) and `Non_VAT` (the company is not registered for VAT). `No_VAT` still works.
 - Every request names the SDK and its version in `User-Agent` (`polako-finance-python/0.3.0`).
 
 ### Changed
@@ -26,6 +27,9 @@ pinned as `^0.2` must not pick it up on its own.
 - `to_dict()` of every model returns copies of the dicts, lists and tuples it holds, at any depth: changing the result (the `fields` of `HppFormPost.to_dict()`, the payload of an event in `SubscriptionDetails.to_dict()`) leaves the instance as it was. A tuple of models (`SubscriptionDetails.charge_history`, `events`) is written as a list of their dicts.
 - `to_json()` writes times and dates as ISO 8601 text, so it works for the subscription read models (`SubscriptionDetails`, `SubscriptionSummary`, `ChargeAttempt`, `SubscriptionEvent`), which raised `TypeError` on their times; what it writes reads back with `from_dict` into the same model. `render_registration_form` does not change.
 - Leaving `async with` more often than entering it still only emits a `RuntimeWarning`. 0.2.1 said it would be a `RuntimeError` from 0.3.0, when this work was to be 0.2.3 and 0.3.0 was the release after it; the deadline moves to 0.4.0 rather than falling due early, so the warning keeps the release it was given.
+
+### Fixed
+- `create_order` sends the tax rate of an item (`OrderItem.tax`) under the name the gateway reads, `tax_schema`. Before, it was sent as `tax`, which the gateway ignored, and the item was recorded with `No_VAT` whatever rate was given. **Check the rates you pass:** from this version they are recorded with the order and used on its fiscal receipt. `OrderItem` and its `to_dict()` do not change.
 
 ## [0.2.2] - 2026-10-27
 

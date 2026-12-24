@@ -483,7 +483,7 @@ class GatewayTestServer:
                 "quantity": item["quantity"],
                 "refunded_quantity": 0,
                 "client_item_id": item.get("code"),
-                "tax_schema": item.get("tax"),
+                "tax_schema": item.get("tax_schema"),
             }
             for item in body["items"]
         ]

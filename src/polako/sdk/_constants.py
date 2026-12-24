@@ -16,8 +16,8 @@ LANGUAGES: Set[TLanguage] = {"sr", "en", "ru"}
 DEFAULT_LANGUAGE: TLanguage = "sr"
 
 # Tax schema types and supported schemas
-TTaxSchema = Literal["VAT", "No_VAT", "Reduced_VAT"]
-TAX_SCHEMAS: Set[TTaxSchema] = {"VAT", "No_VAT", "Reduced_VAT"}
+TTaxSchema = Literal["VAT", "Reduced_VAT", "VAT_Exempt", "Non_VAT", "No_VAT"]
+TAX_SCHEMAS: Set[TTaxSchema] = {"VAT", "Reduced_VAT", "VAT_Exempt", "Non_VAT", "No_VAT"}
 
 
 class BillingInterval(str, Enum):

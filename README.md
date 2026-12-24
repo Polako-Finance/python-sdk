@@ -520,9 +520,11 @@ async with PolakoClient(
 
 ### Tax Schemas
 
-- `VAT` - Value Added Tax
-- `No_VAT` - No VAT
-- `Reduced_VAT` - Reduced VAT rate
+- `VAT` - the standard rate
+- `Reduced_VAT` - the reduced rate
+- `VAT_Exempt` - your company is registered for VAT, the item is exempt from it
+- `Non_VAT` - your company is not registered for VAT
+- `No_VAT` - no VAT, the older value: use `VAT_Exempt` or `Non_VAT` instead. An item without `tax` is recorded with it
 
 ## Error Handling
 

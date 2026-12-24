@@ -157,7 +157,7 @@ class AsyncPolakoClient:
             language=language,
             order_id=order.order_id,
             customer=customer.to_dict(),
-            items=[item.to_dict() for item in order.items],
+            items=[item.to_dict(by_alias=True) for item in order.items],
             total=total,
             response="object",
             signature=signature,

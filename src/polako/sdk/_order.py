@@ -1,6 +1,6 @@
 """Data models for orders, customers, and payment callbacks."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
@@ -23,7 +23,7 @@ class OrderItem(Serializable):
         description: Optional item description
         price: Item price (must be positive)
         quantity: Item quantity (must be positive integer)
-        tax: Optional tax schema (VAT, No_VAT, or Reduced_VAT)
+        tax: Optional tax schema (VAT, Reduced_VAT, VAT_Exempt, Non_VAT or No_VAT); sent to the gateway as `tax_schema`
     """
 
     code: Optional[str]
@@ -31,7 +31,7 @@ class OrderItem(Serializable):
     description: Optional[str]
     price: Decimal
     quantity: int
-    tax: Optional[TTaxSchema]
+    tax: Optional[TTaxSchema] = field(metadata={"alias": "tax_schema"})
 
     def validate(self) -> None:
         """
