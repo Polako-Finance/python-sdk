@@ -7,6 +7,10 @@
     "hash": "8ef5772669b40a67",
     "check": "static"
   },
+  "README.md::Order Status and Refunds::0": {
+    "hash": "ef43f07e46c49149",
+    "check": "static"
+  },
   "README.md::Create a subscription and send the customer to the card registration::0": {
     "hash": "c1afc427577e216f",
     "check": "static"
@@ -61,6 +65,10 @@
   },
   "README.pypi.md::Payment Callback Handling::0": {
     "hash": "049784a1c6693b63",
+    "check": "static"
+  },
+  "README.pypi.md::Order Status and Refunds::0": {
+    "hash": "ef43f07e46c49149",
     "check": "static"
   },
   "README.pypi.md::Create a subscription and send the customer to the card registration::0": {
@@ -140,7 +148,7 @@
     "check": "static"
   },
   "examples/subscription_management_example.py::file::0": {
-    "hash": "e42fef010ae99dc3",
+    "hash": "a3686d3d0fb83ad0",
     "check": "static"
   }
 }

@@ -1,4 +1,4 @@
-"""A local emulator of the gateway for end-to-end tests of the subscription flow.
+"""A local emulator of the gateway for end-to-end tests of the subscription flow and of signed payment requests.
 
 It is a real HTTP server on a free port, so the SDK talks to it exactly as it talks to the gateway. It models only
 what the gateway is documented to do for subscriptions (authentication by the platform API key, idempotency,
@@ -9,6 +9,10 @@ The order of the checks in the subscribe endpoint follows the gateway: the param
 first (HTTP 422), then the API key is checked (401, 403), then the rules of the service run: subscriptions are
 switched on (409), a repeated idempotency key is answered with the original response, the currency is allowed (422),
 the customer has no live subscription for the same reference (409).
+
+Of payments it has the three signed routes: open a session, read its status, refund it. The platform is one that
+requires the signature of the whole request and a key on every refund; without that requirement the real gateway only
+notes what is missing.
 """
 
 import asyncio
@@ -42,6 +46,8 @@ INTERVAL_DAYS = {"daily": 1, "weekly": 7, "monthly": 30, "quarterly": 91, "yearl
 CHANGE_FROM = {"pause": ("active",), "resume": ("paused",), "cancel": ("active", "paused", "past_due")}
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 REF_MAX_LENGTH = 128
+SIGNATURE_WINDOW_SECONDS = 600
+REFUNDABLE_STATUSES = ("completed", "partially_refunded")
 
 # (wire name, snake_case name): the gateway accepts both spellings in a request.
 FIELDS = [
@@ -106,6 +112,28 @@ class Subscription:
 
 
 @dataclass
+class PaymentSession:
+    """A payment session; an item is held as the status route gives it."""
+
+    id: UUID
+    platform: Platform
+    order_id: str
+    currency: str
+    total: Decimal
+    items: List[Dict[str, Any]]
+    status: str = "created"
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    payment_id: UUID = field(default_factory=uuid4)
+    # by Idempotency-Key: what was asked and what was answered
+    refunds: Dict[str, Tuple[Dict[str, Any], Dict[str, Any]]] = field(default_factory=dict)
+
+    @property
+    def refundable(self) -> Decimal:
+        left = (Decimal(str(item["price"])) * (item["quantity"] - item["refunded_quantity"]) for item in self.items)
+        return sum(left, Decimal("0"))
+
+
+@dataclass
 class Attempt:
     """One try at delivering a webhook: the HTTP status the merchant answered, or the error if it did not."""
 
@@ -143,8 +171,11 @@ class GatewayTestServer:
     # (requests, seconds): more requests than that within the window from one API key get HTTP 429. None: no limit.
     rate_limit: Optional[Tuple[int, int]] = None
     clock: Callable[[], float] = time.monotonic
+    # what the time of a signed request is compared with
+    wall_clock: Callable[[], float] = time.time
     platforms: Dict[str, Platform] = field(default_factory=dict)
     subscriptions: Dict[UUID, Subscription] = field(default_factory=dict)
+    payment_sessions: Dict[UUID, PaymentSession] = field(default_factory=dict)
     received_requests: List[ReceivedRequest] = field(default_factory=list)
     base_url: str = ""
     _replies: Dict[Tuple[UUID, str], Dict[str, Any]] = field(default_factory=dict)
@@ -157,6 +188,14 @@ class GatewayTestServer:
     _planned: List[PlannedFailure] = field(default_factory=list)
     _hits: Dict[str, List[float]] = field(default_factory=dict)
     _provider_rejections: int = 0
+
+    # ------------------------------------------------------------------ what happens to a payment session later
+
+    def pay(self, session_id: Any) -> None:
+        """The customer paid."""
+        session = self.payment_sessions[UUID(str(session_id))]
+        assert session.status == "created", f"cannot pay a {session.status} session"
+        session.status = "completed"
 
     # ------------------------------------------------------------------ what happens to a subscription later
 
@@ -374,6 +413,9 @@ class GatewayTestServer:
         app.router.add_post("/v1/company/{company_id}/subscriptions", self._subscribe)
         app.router.add_get("/v1/company/{company_id}/subscriptions", self._list)
         app.router.add_get("/v1/company/{company_id}/subscriptions/{subscription_id}", self._detail)
+        app.router.add_post("/v1/session/signed", self._open_session)
+        app.router.add_post("/v1/session/{session_id}/status/signed", self._session_status)
+        app.router.add_post("/v1/session/{session_id}/refund/signed", self._refund)
         for action in CHANGE_FROM:
             path = f"/v1/company/{{company_id}}/subscriptions/{{subscription_id}}/{action}"
             app.router.add_patch(path, self._change(action))
@@ -393,6 +435,127 @@ class GatewayTestServer:
         body = await request.read()
         self.received_requests.append(ReceivedRequest(request.method, request.path, dict(request.headers), body))
         return await handler(request)
+
+    # ------------------------------------------------------------------ signed payment requests
+
+    async def _signed_body(self, request: web.Request, source: Callable[[Dict[str, Any]], str]) -> Tuple[Any, Any, Any]:
+        """Check both signatures of a request: (the refusal, the platform, the body); `source` is what the one in the
+        body is made over."""
+        raw = await request.read()
+        body = json.loads(raw)
+        platform = next((p for p in self.platforms.values() if str(p.platform_id) == body["platform_id"]), None)
+        if platform is None:
+            return _error(401, "Invalid or disabled platform"), None, None
+        if not hmac.compare_digest(_hmac(platform.api_key, source(body).encode()), body["signature"]):
+            return _error(401, "Invalid signature"), None, None
+
+        moment, signature = request.headers.get("X-Polako-Timestamp", ""), request.headers.get("X-Polako-Signature")
+        if signature is None:
+            return _refusal(401, "REQUEST_SIGNATURE_REQUIRED"), None, None
+        key = request.headers.get("Idempotency-Key", "")
+        signed = "\n".join([request.method, request.path, moment, key, ""]).encode() + raw
+        if not moment.isdigit() or not hmac.compare_digest(_hmac(platform.api_key, signed), signature):
+            return _refusal(401, "REQUEST_SIGNATURE_INVALID"), None, None
+        if abs(self.wall_clock() - int(moment)) > SIGNATURE_WINDOW_SECONDS:
+            return _refusal(401, "REQUEST_SIGNATURE_EXPIRED"), None, None
+        return None, platform, body
+
+    def _paid_by(self, request: web.Request, platform: Platform) -> Tuple[Optional[web.Response], Optional[PaymentSession]]:
+        session = self.payment_sessions.get(UUID(request.match_info["session_id"]))
+        if session is None:
+            return _error(404, "Payment session not found"), None
+        if session.platform.company_id != platform.company_id:
+            return _error(403, "Session does not belong to this platform"), None
+        return None, session
+
+    async def _open_session(self, request: web.Request) -> web.Response:
+        def source(body: Dict[str, Any]) -> str:
+            return f"{body['order_id']}|{Decimal(str(body['total'])):.2f}|{body['currency']}"
+
+        refusal, platform, body = await self._signed_body(request, source)
+        if refusal is not None:
+            return refusal
+        items = [
+            {
+                "id": str(uuid4()),
+                "name": item["name"],
+                "price": float(item["price"]),
+                "quantity": item["quantity"],
+                "refunded_quantity": 0,
+                "client_item_id": item.get("code"),
+                "tax_schema": item.get("tax_schema"),
+            }
+            for item in body["items"]
+        ]
+        session = PaymentSession(uuid4(), platform, body["order_id"], body["currency"], Decimal(str(body["total"])), items)
+        self.payment_sessions[session.id] = session
+        answer = {
+            "paymentSessionId": str(session.id),
+            "paymentPageUrl": f"{self.base_url}/pay/{session.id}",
+            "expiresAt": _moment(session.created_at + timedelta(days=1)),
+        }
+        return web.json_response(answer, status=201)
+
+    async def _session_status(self, request: web.Request) -> web.Response:
+        refusal, platform, _ = await self._signed_body(request, lambda b: f"status|{b['session_id']}|{b['platform_id']}")
+        if refusal is not None:
+            return refusal
+        refusal, session = self._paid_by(request, platform)
+        if refusal is not None:
+            return refusal
+        return web.json_response(
+            {
+                "session_id": str(session.id),
+                "client_order_id": session.order_id,
+                "status": session.status,
+                "created_at": _moment(session.created_at),
+                "total": float(session.total),
+                "currency": session.currency,
+                "refundable": float(session.refundable) if session.status in REFUNDABLE_STATUSES else None,
+                "items": session.items,
+            }
+        )
+
+    async def _refund(self, request: web.Request) -> web.Response:
+        refusal, platform, body = await self._signed_body(request, lambda b: f"refund|{b['session_id']}|{b['platform_id']}")
+        if refusal is not None:
+            return refusal
+        key = request.headers.get("Idempotency-Key")
+        if key is None:
+            return _refusal(400, "IDEMPOTENCY_KEY_REQUIRED")
+        refusal, session = self._paid_by(request, platform)
+        if refusal is not None:
+            return refusal
+
+        asked = {name: body.get(name) for name in ("is_full_refund", "reason", "refund_items")}
+        if key in session.refunds:
+            earlier, answer = session.refunds[key]
+            return web.json_response(answer) if earlier == asked else _refusal(409, "IDEMPOTENCY_KEY_REUSED")
+        if session.status not in REFUNDABLE_STATUSES:
+            return _error(409, "The session cannot be refunded")
+
+        before = session.refundable
+        wanted = {item["item_id"]: item["refund_quantity"] for item in asked["refund_items"] or []}
+        for item in session.items:
+            left = item["quantity"] - item["refunded_quantity"]
+            quantity = left if asked["is_full_refund"] else wanted.get(item["id"], 0)
+            if quantity > left:
+                return _error(400, "More units than are left to refund")
+            item["refunded_quantity"] += quantity
+        session.status = "partially_refunded" if session.refundable else "refunded"
+        answer = {
+            "session_id": str(session.id),
+            "session_status": session.status,
+            "original_transaction_id": str(session.payment_id),
+            "refund_transaction_id": str(uuid4()),
+            "refund_amount": float(before - session.refundable),
+            "original_amount": float(session.total),
+            "currency": session.currency,
+            "refund_time": _moment(datetime.now(timezone.utc)),
+            "refund_status": "completed",
+        }
+        session.refunds[key] = (asked, answer)
+        return web.json_response(answer)
 
     # ------------------------------------------------------------------ subscribe
 
@@ -594,6 +757,14 @@ class GatewayTestServer:
 
 def _error(status: int, detail: Any) -> web.Response:
     return web.json_response({"detail": detail}, status=status)
+
+
+def _refusal(status: int, code: str) -> web.Response:
+    return _error(status, {"code": code, "message": code})
+
+
+def _hmac(key: str, signed: bytes) -> str:
+    return hmac.new(key.encode(), signed, hashlib.sha256).hexdigest()
 
 
 def _invalid(

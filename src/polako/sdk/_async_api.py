@@ -1,16 +1,18 @@
 """Async API client for Polako Finance."""
 
+import warnings
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Dict, Iterable, List, Optional, TypeVar, Union
+from typing import Dict, Iterable, List, Optional, TypeVar, Union, cast
 from uuid import UUID, uuid4
 
-from polako.sdk._async_client import AsyncHttpClient, is_sendable_header_value
+from polako.sdk._async_client import AsyncHttpClient, _stacklevel_outside_sdk, is_sendable_header_value
 from polako.sdk._constants import (
     REFUND_REASON_MAX_LENGTH,
     REFUND_REASON_MIN_LENGTH,
     BillingInterval,
     SubscriptionStatus,
+    TLanguage,
 )
 from polako.sdk._exceptions import ConfigurationError, InvalidArgumentError, InvalidHeaderValueError
 from polako.sdk._order import (
@@ -156,7 +158,7 @@ class AsyncPolakoClient:
             language=language,
             order_id=order.order_id,
             customer=customer.to_dict(),
-            items=[item.to_dict() for item in order.items],
+            items=[item.to_dict(by_alias=True) for item in order.items],
             total=total,
             response="object",
             signature=signature,
@@ -167,6 +169,7 @@ class AsyncPolakoClient:
             "/v1/session/signed",
             request_body=request,
             response_model=SessionInfo,
+            sign_with=secret_key,
         )
 
     async def get_session_details(
@@ -228,7 +231,7 @@ class AsyncPolakoClient:
             payment_option_id=payment_option_id,
             customer=customer.to_dict(),
             address_shipping=address_shipping.to_dict() if address_shipping else None,
-            language_code=language_code,
+            language_code=cast(TLanguage, language_code),  # any text is accepted here: the gateway checks it
             terms_accepted=terms_accepted,
         )
 
@@ -245,12 +248,20 @@ class AsyncPolakoClient:
         secret_key: str,
         reason: str,
         refund_items: Optional[List[RefundItem]] = None,
+        *,
+        idempotency_key: Optional[Union[str, UUID]] = None,
     ) -> RefundResponse:
         """
         Refund a payment session (full or partial).
 
         If refund_items is None, a full refund is performed. Otherwise, a partial
         refund is performed for the specified items.
+
+        Every refund is sent with an ``Idempotency-Key``. Pass your own (a UUID is recommended) and store it before the
+        call: the same request with the same key returns the refund already recorded instead of making another. The SDK
+        never repeats a refund by itself. After a network error, a timeout or HTTP 5xx the refund may have been done:
+        check the order status first. If the refund is not there, do not repeat a partial refund until support confirms
+        that no money went back: in rare cases it has gone back and the refund was not recorded.
 
         Args:
             session_id: Payment session UUID to refund
@@ -260,12 +271,17 @@ class AsyncPolakoClient:
                 characters (3 to 255; both names are exported by ``polako.sdk``)
             refund_items: Optional list of RefundItem for partial refund.
                           If None, all remaining items are refunded.
+            idempotency_key: Optional key of this refund: a UUID or a string. Without it a new one is generated
 
         Returns:
             RefundResponse containing refund transaction details
 
         Raises:
             InvalidArgumentError: If reason is not a string or is too short/long, or refund_items is empty
+            InvalidHeaderValueError: If ``idempotency_key`` is blank, not a string or a UUID, not printable ASCII, or has
+                whitespace at either end
+            ForbiddenError: If it is a payment of a subscription (its card registration or a charge), which only Polako
+                Finance can return, or a session of another company (HTTP 403)
             HttpRequestError: If the API request fails
             HttpClientError: If there is a network error or a timeout, or the client cannot be set up
         """
@@ -277,6 +293,10 @@ class AsyncPolakoClient:
             raise InvalidArgumentError(f"'reason' must be at most {REFUND_REASON_MAX_LENGTH} characters")
         if refund_items is not None and len(refund_items) == 0:
             raise InvalidArgumentError("'refund_items' must not be empty; pass None for a full refund")
+
+        key = self._idempotency_key(idempotency_key)
+        if not key.isprintable():  # a tab inside can be sent, but the gateway takes no signature over it
+            raise InvalidHeaderValueError("'idempotency_key' must be printable ASCII without tabs")
 
         is_full_refund = refund_items is None
 
@@ -298,6 +318,9 @@ class AsyncPolakoClient:
             f"/v1/session/{session_id}/refund/signed",
             request_body=request,
             response_model=RefundResponse,
+            headers={"Idempotency-Key": key},
+            sign_with=secret_key,
+            retry=False,  # the gateway records the key after the provider answered: a repeat is not always safe
         )
 
     async def check_order_status(
@@ -336,6 +359,7 @@ class AsyncPolakoClient:
             f"/v1/session/{session_id}/status/signed",
             request_body=request,
             response_model=OrderStatusResponse,
+            sign_with=secret_key,
         )
 
     async def create_subscription(
@@ -410,19 +434,7 @@ class AsyncPolakoClient:
                 f"invalid 'billing_interval' value {billing_interval!r}, must be one of {allowed}"
             ) from None
 
-        if isinstance(idempotency_key, UUID):
-            idempotency_key = str(idempotency_key)
-        if idempotency_key is not None:
-            if not isinstance(idempotency_key, str):
-                raise InvalidHeaderValueError(
-                    f"'idempotency_key' must be a UUID or a string, got {type(idempotency_key).__name__}"
-                )
-            if not idempotency_key.strip():
-                raise InvalidHeaderValueError("'idempotency_key' must not be empty")
-            if not is_sendable_header_value(idempotency_key):
-                raise InvalidHeaderValueError(
-                    "'idempotency_key' must be printable ASCII without leading or trailing whitespace"
-                )
+        key = self._idempotency_key(idempotency_key)
 
         request = SubscribeRequest(
             customer_email=customer_email,
@@ -438,7 +450,6 @@ class AsyncPolakoClient:
         request.validate()
         request.amount = Decimal(format(request.amount, "f"))  # plain digits, never an exponent
 
-        key = idempotency_key or str(uuid4())
         response = await self._http_client.post(
             f"/v1/company/{self._company_id}/subscriptions",
             request_body=request,
@@ -450,6 +461,21 @@ class AsyncPolakoClient:
             registration_form=response.registration_form,
             idempotency_key=key,
         )
+
+    @staticmethod
+    def _idempotency_key(key: Optional[Union[str, UUID]]) -> str:
+        """The key to send: the merchant's own, checked, or a new one."""
+        if key is None:
+            return str(uuid4())
+        if isinstance(key, UUID):
+            return str(key)
+        if not isinstance(key, str):
+            raise InvalidHeaderValueError(f"'idempotency_key' must be a UUID or a string, got {type(key).__name__}")
+        if not key.strip():
+            raise InvalidHeaderValueError("'idempotency_key' must not be empty")
+        if not is_sendable_header_value(key):
+            raise InvalidHeaderValueError("'idempotency_key' must be printable ASCII without leading or trailing whitespace")
+        return key
 
     def _subscription_credentials(self) -> Dict[str, str]:
         """The header that identifies the platform on subscription calls; the client must be configured for them."""
@@ -629,7 +655,7 @@ class AsyncPolakoClient:
         Cancel a subscription for good: no further charges, and it cannot be resumed.
 
         The client must be created with ``company_id`` and ``api_key``. Cancelling does not refund anything already
-        charged; use ``refund_session`` with the ``payment_session_id`` of a charge in the history for that. The card
+        charged, and ``refund_session`` refuses a payment of a subscription: ask Polako Finance to return it. The card
         is released when no other live subscription uses it. The call is not retried (see ``pause_subscription``).
 
         Args:
@@ -663,17 +689,32 @@ class AsyncPolakoClient:
 
         Args:
             payload: JSON string containing the payment callback data
-            secret_key: Optional secret key for signature verification
+            secret_key: Secret key for signature verification; without it (None) the signature is not checked, and
+                a `RuntimeWarning` says so
 
         Returns:
             PaymentCallback object with parsed data
 
         Raises:
-            AssertionError: If signature verification fails
+            ConfigurationError: If `secret_key` is an empty string
+            AssertionError: If signature verification fails, also when the callback has no signature
         """
         import json
 
+        if secret_key == "":  # e.g. a missing setting: it must not turn the check off
+            raise ConfigurationError("'secret_key' is empty; leave it out only to skip the signature check")
+
+        if secret_key is None:
+            warnings.warn(
+                "parse_payment_callback() was called without 'secret_key': the signature is not checked, and anybody "
+                "could have sent this callback",
+                RuntimeWarning,
+                stacklevel=_stacklevel_outside_sdk(),
+            )
+
         raw = json.loads(payload)
+        if secret_key and not isinstance(raw.get("signature"), str):
+            raise AssertionError("The callback has no signature.")
 
         if "schema" in raw:
             data = SignedPaymentCallbackRaw.from_dict(raw)
@@ -686,14 +727,14 @@ class AsyncPolakoClient:
                 )
             return data.to_callback()
         else:
-            data = PaymentCallbackRaw.from_dict(raw)
+            legacy = PaymentCallbackRaw.from_dict(raw)
             if secret_key:
                 AsyncPolakoClient._verify_signature(
-                    f"{data.order_id}|{data.total}|{data.success}",
+                    f"{legacy.order_id}|{legacy.total}|{legacy.success}",
                     secret_key,
-                    data.signature,
+                    legacy.signature,
                 )
-            return data.to_callback()
+            return legacy.to_callback()
 
     @staticmethod
     def _create_signature(source_str: str, secret_key: str) -> str:
@@ -713,5 +754,7 @@ class AsyncPolakoClient:
         """
         import hmac
 
-        if not hmac.compare_digest(AsyncPolakoClient._create_signature(source_str, secret_key), expected_sig):
+        # As bytes: compare_digest raises TypeError on a str that is not ASCII, and this one is whatever was sent.
+        actual_sig = AsyncPolakoClient._create_signature(source_str, secret_key)
+        if not hmac.compare_digest(actual_sig.encode(), expected_sig.encode("utf-8", errors="replace")):
             raise AssertionError("The signature doesn't match.")

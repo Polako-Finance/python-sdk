@@ -1,12 +1,13 @@
 """parse_payment_callback for both callback formats."""
 
 import json
+import warnings
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
 
-from polako.sdk import PolakoClient
+from polako.sdk import ConfigurationError, PolakoClient
 from tests.factories import make_legacy_callback_body, make_refund_callback_body, make_signed_callback_body
 from tests.generators import generate_api_key, generate_naive_datetime, generate_readable_string, generate_recent_datetime
 
@@ -94,10 +95,44 @@ def test_signature_of_another_key_rejected(make_body, secret_key):
 
 
 @pytest.mark.parametrize("make_body", FORMATS)
+@pytest.mark.parametrize("signature", [None, 1, "", "\u00f8" * 64, "\ud800"])
+def test_a_signature_that_cannot_be_one_is_rejected(make_body, signature, secret_key):
+    body = make_body(secret_key, signature=signature)
+
+    with pytest.raises(AssertionError):
+        PolakoClient.parse_payment_callback(json.dumps(body), secret_key)
+
+
+@pytest.mark.parametrize("make_body", FORMATS)
+def test_a_callback_without_a_signature_is_rejected(make_body, secret_key):
+    body = make_body(secret_key)
+    del body["signature"]
+
+    with pytest.raises(AssertionError):
+        PolakoClient.parse_payment_callback(json.dumps(body), secret_key)
+
+
+@pytest.mark.parametrize("make_body", FORMATS)
+def test_an_empty_secret_is_an_error_and_not_a_way_to_skip_the_check(make_body, secret_key):
+    with pytest.raises(ConfigurationError):
+        PolakoClient.parse_payment_callback(json.dumps(make_body(secret_key)), "")
+
+
+@pytest.mark.parametrize("make_body", FORMATS)
 def test_signature_not_checked_without_secret(make_body, secret_key):
     body = make_body(secret_key, signature="bogus")
 
-    assert PolakoClient.parse_payment_callback(json.dumps(body)).order_id == body["order_id"]
+    with pytest.warns(RuntimeWarning, match="signature is not checked") as caught:
+        callback = PolakoClient.parse_payment_callback(json.dumps(body))
+
+    assert callback.order_id == body["order_id"]
+    assert [warning.filename for warning in caught] == [__file__]
+
+
+def test_a_checked_callback_gives_no_warning(secret_key):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        PolakoClient.parse_payment_callback(json.dumps(make_signed_callback_body(secret_key)), secret_key)
 
 
 @pytest.mark.parametrize("zone", ["Z", "+00:00", "+0000", "+00"])

@@ -104,8 +104,10 @@ if __name__ == "__main__":
 
 Handle payment callbacks from the gateway:
 
-Always pass `secret_key` in production: if it is omitted, the signature is **not** verified. A callback with a wrong
-signature raises `AssertionError`.
+Always pass `secret_key` in production: if it is omitted or `None`, the signature is **not** verified, a forged callback is
+accepted, and only a `RuntimeWarning` says so. Read the key in a way that fails when it is missing:
+`os.environ["POLAKO_SECRET_KEY"]`, not `os.environ.get("POLAKO_SECRET_KEY")`, which gives `None`. An empty key raises
+`ConfigurationError`. A callback with a wrong signature, or without one, raises `AssertionError`.
 
 ```python
 from polako.sdk import PolakoClient
@@ -133,6 +135,64 @@ if callback.merchant:
     print(f"Address: {callback.merchant.address}")
 ```
 
+## Order Status and Refunds
+
+```python
+from uuid import UUID, uuid4
+
+from polako.sdk import HttpClientError, PolakoClient, RefundItem
+
+PLATFORM_ID = UUID("00000000-0000-0000-0000-000000000000")  # your platform ID
+SECRET_KEY = "your-secret-key"
+
+
+async def refund_one_unit(session_id: UUID):
+    async with PolakoClient(test_env=True) as client:
+        order = await client.check_order_status(session_id, PLATFORM_ID, SECRET_KEY)
+        print(order.status, order.refundable)
+
+        key = str(uuid4())  # store it with your order before the call
+        try:
+            refund = await client.refund_session(
+                session_id,
+                PLATFORM_ID,
+                SECRET_KEY,
+                reason="Customer request",
+                refund_items=[RefundItem(item_id=order.items[0].id, refund_quantity=1)],  # leave out for a full refund
+                idempotency_key=key,
+            )
+        except HttpClientError:
+            # No answer or an error: read the status before you do anything else.
+            order = await client.check_order_status(session_id, PLATFORM_ID, SECRET_KEY)
+            print(order.status, order.items[0].refunded_quantity)
+            return
+
+        if refund.refund_status == "pending":
+            print("Accepted, but not confirmed yet: do not refund again, check the status later")
+        else:
+            print(f"Refunded {refund.refund_amount} {refund.currency}")
+```
+
+- **Your own key.** Every refund is sent with an `Idempotency-Key`. Pass your own `idempotency_key` (a new UUID for each
+  refund) and store it before the call: the same request with the same key returns the refund already recorded instead of
+  making another, and the same key with a different refund is a `ConflictError`. Without one the SDK generates a key for
+  every call and does not show it to you, so a second call is a second refund.
+- **After a timeout, a lost connection or HTTP 5xx the refund may have been done.** The SDK does not repeat it. Check the
+  order status first. If the refund is not there, do not repeat a partial refund, not even with the same key, until support
+  confirms that no money went back: in rare cases it has gone back and the refund was not recorded.
+- **`pending`** means that the payment provider took the refund but has not confirmed it. The order keeps its status, and
+  its `refundable` is `None` until the refund is settled; a new refund is refused with a `ConflictError` meanwhile.
+- **A payment of a subscription** (its card registration or a charge) cannot be refunded with `refund_session`: it raises
+  `ForbiddenError`. Only Polako Finance can return such a payment.
+- `check_order_status` also gives the tax rate of every item (`tax_schema`, `tax`) and the type of the fiscal receipt
+  (`fiscal_type`), so you can compare them with what you sent.
+
+### Request signature
+
+`create_order`, `check_order_status` and `refund_session` sign the whole request with your secret key: the address, the
+time, the idempotency key and the body (headers `X-Polako-Timestamp` and `X-Polako-Signature`). You do not have to do
+anything for it except keep the clock of your server right: a signature is valid for 10 minutes. Call these methods only
+from your server, and never put the secret key into a page.
 ## Subscriptions
 
 A subscription charges a customer's card on a schedule. You create it, the customer goes through a one-time card
@@ -363,7 +423,7 @@ async def show_active_subscriptions():
 
 - `get_subscription` returns a `SubscriptionDetails`: the customer, the card (only its masked number, brand and expiry,
   never the card data itself), `next_charge_at` and `last_charged_at`, `charge_history` (newest first, each charge with its
-  `status`, `amount` and the `payment_session_id` you pass to `refund_session` to return it) and `events` (the journal,
+  `status`, `amount` and the `payment_session_id` of its payment) and `events` (the journal,
   oldest first). The ID is a `UUID` or a string holding one.
 - Reading works even when subscriptions are switched off for your company.
 - A time is a timezone-aware `datetime`, an amount a `Decimal`. A status the SDK does not know yet is returned as its text
@@ -400,8 +460,9 @@ Three calls change a subscription. Each returns nothing when it worked:
 | `resume_subscription(subscription_id)` | `paused` | `active` again; a charge that came due during the pause is attempted soon after |
 | `cancel_subscription(subscription_id)` | `active`, `paused` or `past_due` | `cancelled` for good, and your webhook receives `SubscriptionCancelled`; the card is released unless another live subscription uses it |
 
-Cancelling does not return money that was already charged: refund a charge with `refund_session`, using the
-`payment_session_id` from the charge history.
+Cancelling does not return money that was already charged. `refund_session` does not return it either: for a payment of a
+subscription (its card registration or a charge) it raises `ForbiddenError`. To return such a payment, ask Polako Finance,
+naming the `payment_session_id` from the charge history.
 
 ```python
 from polako.sdk import ConflictError, HttpClientError, HttpRequestError, NotFoundError, PolakoClient
@@ -457,9 +518,11 @@ async with PolakoClient(
 
 ### Tax Schemas
 
-- `VAT` - Value Added Tax
-- `No_VAT` - No VAT
-- `Reduced_VAT` - Reduced VAT rate
+- `VAT` - the standard rate
+- `Reduced_VAT` - the reduced rate
+- `VAT_Exempt` - your company is registered for VAT, the item is exempt from it
+- `Non_VAT` - your company is not registered for VAT
+- `No_VAT` - no VAT, the older value: use `VAT_Exempt` or `Non_VAT` instead. An item without `tax` is recorded with it
 
 ## Error Handling
 
@@ -557,7 +620,7 @@ Async client for Polako Finance API.
 - `async get_session_details(session_id)` - Get details of a payment session
 - `async get_payment_url(session_id, payment_option_id, customer, language_code, terms_accepted, address_shipping=None)` - Get a payment URL for an existing session
 - `async check_order_status(session_id, platform_id, secret_key)` - Check the status of a payment session
-- `async refund_session(session_id, platform_id, secret_key, reason, refund_items=None)` - Full or partial refund
+- `async refund_session(session_id, platform_id, secret_key, reason, refund_items=None, *, idempotency_key=None)` - Full or partial refund
 - `parse_payment_callback(payload, secret_key)` - Parse payment callback (static method)
 - `async create_subscription(*, customer_email, amount, currency, billing_interval, merchant_subscription_ref, success_url, cancel_url, error_url, idempotency_key=None)` - Create a subscription (the client needs `company_id` and `api_key`)
 - `async list_subscriptions(*, status=None, billing_interval=None, search=None, created_from=None, created_to=None, sort_by=None, sort_order=None, limit=10, offset=0)` - One page of the subscriptions of your company
