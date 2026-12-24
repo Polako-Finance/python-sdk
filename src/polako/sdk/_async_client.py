@@ -22,6 +22,7 @@ from polako.sdk._exceptions import (
     error_class_for_status,
 )
 from polako.sdk._serializable import Serializable
+from polako.sdk._signing import signature_headers
 
 T = TypeVar("T", bound=Serializable)
 
@@ -590,6 +591,7 @@ class AsyncHttpClient:
         response_model: Optional[Type[T]] = None,
         headers: Optional[Dict[str, str]] = None,
         params: Optional[Dict[str, Any]] = None,
+        sign_with: Optional[str] = None,
     ) -> Optional[T]:
         """
         Send an async HTTP request to the gateway.
@@ -601,6 +603,7 @@ class AsyncHttpClient:
             response_model: Optional Serializable class to deserialize response into
             headers: Optional additional headers for this request
             params: Optional query parameters
+            sign_with: Secret key to sign the whole request with; every attempt is signed with its own time
 
         Returns:
             Deserialized response model instance or None if response_model is not provided
@@ -627,7 +630,9 @@ class AsyncHttpClient:
             self._in_flight += 1  # the last `async with` that exits meanwhile must not close the client under this call
         cancelled = False
         try:
-            return await self._attempts(client, method, url, json_body, request_headers, params, response_model, max_attempts)
+            return await self._attempts(
+                client, method, url, json_body, request_headers, params, response_model, max_attempts, sign_with
+            )
         except asyncio.CancelledError:
             cancelled = True  # the caller is leaving: it must not wait for the close, up to CLOSE_TIMEOUT, on top of that
             raise
@@ -648,16 +653,19 @@ class AsyncHttpClient:
         params: Optional[Dict[str, Any]],
         response_model: Optional[Type[T]],
         max_attempts: int,
+        sign_with: Optional[str] = None,
     ) -> Optional[T]:
         """Send the request, up to ``max_attempts`` times, and turn the outcome into a result or an error."""
+        content = None if json_body is None else json_body.encode()  # the bytes that are signed are the ones sent
         attempt = 1
         try:
             for attempt in range(1, max_attempts + 1):
                 is_last = attempt == max_attempts
+                headers = request_headers
+                if sign_with is not None:
+                    headers = {**request_headers, **self._sign(sign_with, method, url, content, request_headers)}
                 try:
-                    response = await client.request(
-                        method=method, url=url, content=json_body, headers=request_headers, params=params
-                    )
+                    response = await client.request(method=method, url=url, content=content, headers=headers, params=params)
                 except (httpx.RequestError, OSError, *_CUT_STREAM_ERRORS) as e:
                     if is_last or not _is_retryable_error(e):
                         raise HttpClientError(f"Request failed: {_describe_network_error(e)}{_after_attempts(attempt)}") from e
@@ -679,6 +687,15 @@ class AsyncHttpClient:
             raise HttpRequestError(
                 f"Unexpected error during request: {_describe_network_error(e)}{_after_attempts(attempt)}"
             ) from e
+
+    @staticmethod
+    def _sign(
+        secret_key: str, method: str, url: str, content: Optional[bytes], request_headers: Dict[str, str]
+    ) -> Dict[str, str]:
+        """The headers that sign this request, over the path and the idempotency key as they are sent."""
+        path = httpx.URL(url).raw_path.partition(b"?")[0].decode("ascii")
+        keys = (_ascii_text(value) for name, value in request_headers.items() if name.lower() == IDEMPOTENCY_KEY_HEADER)
+        return signature_headers(secret_key, method, path, content or b"", idempotency_key=next(keys, None))
 
     @staticmethod
     def _has_idempotency_key(headers: Dict[str, str]) -> bool:
@@ -730,6 +747,7 @@ class AsyncHttpClient:
         response_model: Optional[Type[T]] = None,
         headers: Optional[Dict[str, str]] = None,
         params: Optional[Dict[str, Any]] = None,
+        sign_with: Optional[str] = None,
     ) -> Optional[T]:
         """
         Send an async POST request.
@@ -740,6 +758,7 @@ class AsyncHttpClient:
             response_model: Optional Serializable class to deserialize response into
             headers: Optional additional headers
             params: Optional query parameters
+            sign_with: Secret key to sign the whole request with (see :meth:`request`)
 
         Returns:
             Deserialized response model instance or None
@@ -751,6 +770,7 @@ class AsyncHttpClient:
             response_model=response_model,
             headers=headers,
             params=params,
+            sign_with=sign_with,
         )
 
     async def put(

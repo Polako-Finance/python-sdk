@@ -167,6 +167,7 @@ class AsyncPolakoClient:
             "/v1/session/signed",
             request_body=request,
             response_model=SessionInfo,
+            sign_with=secret_key,
         )
 
     async def get_session_details(
@@ -298,6 +299,7 @@ class AsyncPolakoClient:
             f"/v1/session/{session_id}/refund/signed",
             request_body=request,
             response_model=RefundResponse,
+            sign_with=secret_key,
         )
 
     async def check_order_status(
@@ -336,6 +338,7 @@ class AsyncPolakoClient:
             f"/v1/session/{session_id}/status/signed",
             request_body=request,
             response_model=OrderStatusResponse,
+            sign_with=secret_key,
         )
 
     async def create_subscription(
