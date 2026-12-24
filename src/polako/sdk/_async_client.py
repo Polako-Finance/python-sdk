@@ -373,6 +373,7 @@ class AsyncHttpClient:
     unreadable certificate file, a proxy setting that cannot be used) are not cured by a repeat and are raised at once. A TLS
     failure while connecting is retried only if the connection was cut; on an established connection also a damaged record
     is retried (told apart by the ``reason`` code of the error, not by its text). Every other request is sent exactly once.
+    A refund carries the header too and is not retried all the same (``retry=False``).
     A failure is an ``HttpClientError`` whose message names the failure and, after a retry, the number of attempts.
     """
 
@@ -592,6 +593,7 @@ class AsyncHttpClient:
         headers: Optional[Dict[str, str]] = None,
         params: Optional[Dict[str, Any]] = None,
         sign_with: Optional[str] = None,
+        retry: bool = True,
     ) -> Optional[T]:
         """
         Send an async HTTP request to the gateway.
@@ -604,6 +606,7 @@ class AsyncHttpClient:
             headers: Optional additional headers for this request
             params: Optional query parameters
             sign_with: Secret key to sign the whole request with; every attempt is signed with its own time
+            retry: False sends the request once even if it carries an Idempotency-Key
 
         Returns:
             Deserialized response model instance or None if response_model is not provided
@@ -620,7 +623,7 @@ class AsyncHttpClient:
         request_headers = self._build_headers(headers)
         _check_header_values(request_headers)
         json_body = self._serialize_body(request_body)
-        max_attempts = self.max_attempts if self._has_idempotency_key(request_headers) else 1
+        max_attempts = self.max_attempts if retry and self._has_idempotency_key(request_headers) else 1
 
         # Outside `async with` one client serves all attempts and is closed at the end; it is built before the loop,
         # so that a failure to set it up is not mistaken for a failure of an attempt and retried.
@@ -748,6 +751,7 @@ class AsyncHttpClient:
         headers: Optional[Dict[str, str]] = None,
         params: Optional[Dict[str, Any]] = None,
         sign_with: Optional[str] = None,
+        retry: bool = True,
     ) -> Optional[T]:
         """
         Send an async POST request.
@@ -759,6 +763,7 @@ class AsyncHttpClient:
             headers: Optional additional headers
             params: Optional query parameters
             sign_with: Secret key to sign the whole request with (see :meth:`request`)
+            retry: False sends the request once even if it carries an Idempotency-Key
 
         Returns:
             Deserialized response model instance or None
@@ -771,6 +776,7 @@ class AsyncHttpClient:
             headers=headers,
             params=params,
             sign_with=sign_with,
+            retry=retry,
         )
 
     async def put(

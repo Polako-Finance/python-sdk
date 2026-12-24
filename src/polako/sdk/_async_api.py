@@ -246,12 +246,20 @@ class AsyncPolakoClient:
         secret_key: str,
         reason: str,
         refund_items: Optional[List[RefundItem]] = None,
+        *,
+        idempotency_key: Optional[Union[str, UUID]] = None,
     ) -> RefundResponse:
         """
         Refund a payment session (full or partial).
 
         If refund_items is None, a full refund is performed. Otherwise, a partial
         refund is performed for the specified items.
+
+        Every refund is sent with an ``Idempotency-Key``. Pass your own (a UUID is recommended) and store it before the
+        call: the same request with the same key returns the refund already recorded instead of making another. The SDK
+        never repeats a refund by itself. After a network error, a timeout or HTTP 5xx the refund may have been done:
+        check the order status first. If the refund is not there, do not repeat a partial refund until support confirms
+        that no money went back: in rare cases it has gone back and the refund was not recorded.
 
         Args:
             session_id: Payment session UUID to refund
@@ -261,12 +269,15 @@ class AsyncPolakoClient:
                 characters (3 to 255; both names are exported by ``polako.sdk``)
             refund_items: Optional list of RefundItem for partial refund.
                           If None, all remaining items are refunded.
+            idempotency_key: Optional key of this refund: a UUID or a string. Without it a new one is generated
 
         Returns:
             RefundResponse containing refund transaction details
 
         Raises:
             InvalidArgumentError: If reason is not a string or is too short/long, or refund_items is empty
+            InvalidHeaderValueError: If ``idempotency_key`` is blank, not a string or a UUID, not printable ASCII, or has
+                whitespace at either end
             HttpRequestError: If the API request fails
             HttpClientError: If there is a network error or a timeout, or the client cannot be set up
         """
@@ -278,6 +289,10 @@ class AsyncPolakoClient:
             raise InvalidArgumentError(f"'reason' must be at most {REFUND_REASON_MAX_LENGTH} characters")
         if refund_items is not None and len(refund_items) == 0:
             raise InvalidArgumentError("'refund_items' must not be empty; pass None for a full refund")
+
+        key = self._idempotency_key(idempotency_key)
+        if not key.isprintable():  # a tab inside can be sent, but the gateway takes no signature over it
+            raise InvalidHeaderValueError("'idempotency_key' must be printable ASCII without tabs")
 
         is_full_refund = refund_items is None
 
@@ -299,7 +314,9 @@ class AsyncPolakoClient:
             f"/v1/session/{session_id}/refund/signed",
             request_body=request,
             response_model=RefundResponse,
+            headers={"Idempotency-Key": key},
             sign_with=secret_key,
+            retry=False,  # the gateway records the key after the provider answered: a repeat is not always safe
         )
 
     async def check_order_status(
@@ -413,19 +430,7 @@ class AsyncPolakoClient:
                 f"invalid 'billing_interval' value {billing_interval!r}, must be one of {allowed}"
             ) from None
 
-        if isinstance(idempotency_key, UUID):
-            idempotency_key = str(idempotency_key)
-        if idempotency_key is not None:
-            if not isinstance(idempotency_key, str):
-                raise InvalidHeaderValueError(
-                    f"'idempotency_key' must be a UUID or a string, got {type(idempotency_key).__name__}"
-                )
-            if not idempotency_key.strip():
-                raise InvalidHeaderValueError("'idempotency_key' must not be empty")
-            if not is_sendable_header_value(idempotency_key):
-                raise InvalidHeaderValueError(
-                    "'idempotency_key' must be printable ASCII without leading or trailing whitespace"
-                )
+        key = self._idempotency_key(idempotency_key)
 
         request = SubscribeRequest(
             customer_email=customer_email,
@@ -441,7 +446,6 @@ class AsyncPolakoClient:
         request.validate()
         request.amount = Decimal(format(request.amount, "f"))  # plain digits, never an exponent
 
-        key = idempotency_key or str(uuid4())
         response = await self._http_client.post(
             f"/v1/company/{self._company_id}/subscriptions",
             request_body=request,
@@ -453,6 +457,21 @@ class AsyncPolakoClient:
             registration_form=response.registration_form,
             idempotency_key=key,
         )
+
+    @staticmethod
+    def _idempotency_key(key: Optional[Union[str, UUID]]) -> str:
+        """The key to send: the merchant's own, checked, or a new one."""
+        if key is None:
+            return str(uuid4())
+        if isinstance(key, UUID):
+            return str(key)
+        if not isinstance(key, str):
+            raise InvalidHeaderValueError(f"'idempotency_key' must be a UUID or a string, got {type(key).__name__}")
+        if not key.strip():
+            raise InvalidHeaderValueError("'idempotency_key' must not be empty")
+        if not is_sendable_header_value(key):
+            raise InvalidHeaderValueError("'idempotency_key' must be printable ASCII without leading or trailing whitespace")
+        return key
 
     def _subscription_credentials(self) -> Dict[str, str]:
         """The header that identifies the platform on subscription calls; the client must be configured for them."""
