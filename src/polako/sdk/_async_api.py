@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Dict, Iterable, List, Optional, TypeVar, Union
+from typing import Dict, Iterable, List, Optional, TypeVar, Union, cast
 from uuid import UUID, uuid4
 
 from polako.sdk._async_client import AsyncHttpClient, is_sendable_header_value
@@ -11,6 +11,7 @@ from polako.sdk._constants import (
     REFUND_REASON_MIN_LENGTH,
     BillingInterval,
     SubscriptionStatus,
+    TLanguage,
 )
 from polako.sdk._exceptions import ConfigurationError, InvalidArgumentError, InvalidHeaderValueError
 from polako.sdk._order import (
@@ -229,7 +230,7 @@ class AsyncPolakoClient:
             payment_option_id=payment_option_id,
             customer=customer.to_dict(),
             address_shipping=address_shipping.to_dict() if address_shipping else None,
-            language_code=language_code,
+            language_code=cast(TLanguage, language_code),  # any text is accepted here: the gateway checks it
             terms_accepted=terms_accepted,
         )
 
@@ -708,14 +709,14 @@ class AsyncPolakoClient:
                 )
             return data.to_callback()
         else:
-            data = PaymentCallbackRaw.from_dict(raw)
+            legacy = PaymentCallbackRaw.from_dict(raw)
             if secret_key:
                 AsyncPolakoClient._verify_signature(
-                    f"{data.order_id}|{data.total}|{data.success}",
+                    f"{legacy.order_id}|{legacy.total}|{legacy.success}",
                     secret_key,
-                    data.signature,
+                    legacy.signature,
                 )
-            return data.to_callback()
+            return legacy.to_callback()
 
     @staticmethod
     def _create_signature(source_str: str, secret_key: str) -> str:

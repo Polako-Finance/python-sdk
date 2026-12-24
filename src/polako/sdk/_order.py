@@ -581,6 +581,8 @@ class RefundResponse(Serializable):
         refund_time: Timestamp of the refund
         fiscal_invoice_id: Fiscal invoice ID (if applicable)
         fiscal_receipt_url: URL to fiscal receipt (if applicable)
+        refund_status: 'completed' when the money went back; 'pending' when the provider took the refund but has not
+            confirmed it yet: do not refund again, check the order status later. None from an older gateway
     """
 
     session_id: str
@@ -593,6 +595,7 @@ class RefundResponse(Serializable):
     refund_time: str
     fiscal_invoice_id: Optional[str] = None
     fiscal_receipt_url: Optional[str] = None
+    refund_status: Optional[str] = None
 
 
 @dataclass
@@ -616,6 +619,8 @@ class OrderStatusItem(Serializable):
         quantity: Original quantity ordered
         refunded_quantity: Number of units already refunded
         client_item_id: Optional client-provided item code/SKU
+        tax_schema: Tax rate of the item (e.g., 'VAT', 'No_VAT', 'Reduced_VAT'); None from an older gateway
+        tax: Percentage of that rate; None from an older gateway
     """
 
     id: str
@@ -624,6 +629,8 @@ class OrderStatusItem(Serializable):
     quantity: int
     refunded_quantity: int
     client_item_id: Optional[str] = None
+    tax_schema: Optional[str] = None
+    tax: Optional[float] = None
 
 
 @dataclass
@@ -646,6 +653,7 @@ class OrderStatusResponse(Serializable):
         error_message: Human-readable error message (if payment failed)
         fiscal_receipt_url: URL to fiscal receipt (if applicable)
         items: Order items with refund tracking
+        fiscal_type: Receipt type sent when the session was opened (None if none was sent, or from an older gateway)
     """
 
     session_id: str
@@ -661,3 +669,4 @@ class OrderStatusResponse(Serializable):
     error_code: Optional[str] = None
     error_message: Optional[str] = None
     fiscal_receipt_url: Optional[str] = None
+    fiscal_type: Optional[str] = None

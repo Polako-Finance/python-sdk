@@ -9,7 +9,7 @@ Public Python SDK (`polako-finance` on PyPI) for merchant payment integrations. 
 ## Operations
 
 - Create payment orders (POST /v1/session/signed)
-- Get session details, payment URLs, order status; full and partial refunds
+- Get session details, payment URLs, order status; full and partial refunds (creating an order, its status and a refund are signed as whole requests)
 - Parse/verify payment callbacks
 - Subscriptions: create a subscription (POST /v1/company/{company_id}/subscriptions) and get the 3DS registration form;
   verify and read the subscription webhooks and the registration-failure notification
@@ -23,6 +23,7 @@ All under `src/polako/sdk/`; the package exports its public names from `__init__
 |--------|------|
 | `_async_api.py` | `AsyncPolakoClient` (exported as `PolakoClient`): the payment methods, `create_subscription`, `get_subscription`, `list_subscriptions`, `parse_payment_callback` |
 | `_async_client.py` | The HTTP transport: headers, (de)serialization, mapping of statuses to exceptions, retries of requests that carry an `Idempotency-Key` |
+| `_signing.py` | The signature of a whole request, sent in the headers of the three signed payment calls |
 | `_exceptions.py` | Exceptions: by HTTP status (`NotFoundError` for 404 among them), configuration, invalid arguments (`InvalidArgumentError`, and `InvalidHeaderValueError` for a value that cannot be sent as a header), webhook signature and payload |
 | `_serializable.py` | Dataclass (de)serialization with wire aliases (`alias` metadata) and a decode hook |
 | `_decoding.py` | Reading the values of a server response: the strict readers (UUID, text, count, amount, date, object, and time through `parse_moment`, the one reader of every time from the server: any offset style, any fraction, UTC when there is no zone), the tolerant enum reader (an unknown value stays the raw text), nested objects and lists, and `StrictModel` (required fields must be there). Models use it; it holds no model |

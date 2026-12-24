@@ -397,6 +397,8 @@ class AsyncHttpClient:
             retry_base_delay: Delay before the first retry in seconds; doubles on every further retry (default: 0.5)
             retry_max_delay: Upper bound for one wait, also the longest Retry-After that is waited for (default: 8.0)
         """
+        from polako.sdk import __version__  # not at the top: the package imports this module before it sets the version
+
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.max_attempts = max(1, max_attempts)
@@ -405,6 +407,7 @@ class AsyncHttpClient:
         self._default_headers: Dict[str, str] = {
             "Content-Type": "application/json",
             "Accept": "application/json",
+            "User-Agent": f"polako-finance-python/{__version__}",
         }
 
         if headers:
