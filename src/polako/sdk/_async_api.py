@@ -1,11 +1,12 @@
 """Async API client for Polako Finance."""
 
+import warnings
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Dict, Iterable, List, Optional, TypeVar, Union, cast
 from uuid import UUID, uuid4
 
-from polako.sdk._async_client import AsyncHttpClient, is_sendable_header_value
+from polako.sdk._async_client import AsyncHttpClient, _stacklevel_outside_sdk, is_sendable_header_value
 from polako.sdk._constants import (
     REFUND_REASON_MAX_LENGTH,
     REFUND_REASON_MIN_LENGTH,
@@ -688,7 +689,8 @@ class AsyncPolakoClient:
 
         Args:
             payload: JSON string containing the payment callback data
-            secret_key: Secret key for signature verification; without it (None) the signature is not checked
+            secret_key: Secret key for signature verification; without it (None) the signature is not checked, and
+                a `RuntimeWarning` says so
 
         Returns:
             PaymentCallback object with parsed data
@@ -701,6 +703,14 @@ class AsyncPolakoClient:
 
         if secret_key == "":  # e.g. a missing setting: it must not turn the check off
             raise ConfigurationError("'secret_key' is empty; leave it out only to skip the signature check")
+
+        if secret_key is None:
+            warnings.warn(
+                "parse_payment_callback() was called without 'secret_key': the signature is not checked, and anybody "
+                "could have sent this callback",
+                RuntimeWarning,
+                stacklevel=_stacklevel_outside_sdk(),
+            )
 
         raw = json.loads(payload)
         if secret_key and not isinstance(raw.get("signature"), str):

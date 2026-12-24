@@ -1,6 +1,7 @@
 """parse_payment_callback for both callback formats."""
 
 import json
+import warnings
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -121,7 +122,17 @@ def test_an_empty_secret_is_an_error_and_not_a_way_to_skip_the_check(make_body, 
 def test_signature_not_checked_without_secret(make_body, secret_key):
     body = make_body(secret_key, signature="bogus")
 
-    assert PolakoClient.parse_payment_callback(json.dumps(body)).order_id == body["order_id"]
+    with pytest.warns(RuntimeWarning, match="signature is not checked") as caught:
+        callback = PolakoClient.parse_payment_callback(json.dumps(body))
+
+    assert callback.order_id == body["order_id"]
+    assert [warning.filename for warning in caught] == [__file__]
+
+
+def test_a_checked_callback_gives_no_warning(secret_key):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        PolakoClient.parse_payment_callback(json.dumps(make_signed_callback_body(secret_key)), secret_key)
 
 
 @pytest.mark.parametrize("zone", ["Z", "+00:00", "+0000", "+00"])
